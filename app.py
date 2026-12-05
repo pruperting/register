@@ -161,7 +161,25 @@ def review_page():
         except (OSError, UnicodeError):
             text = "(Could not read latest review)"
     return render_template("review.html", latest=latest, review_text=text,
-                           review_files=[p.name for p in reviews[:30]])
+                           review_files=[p.name for p in reviews[:30]],
+                           profile_exists=(root / "Rupert.md").is_file())
+
+
+@app.route("/api/profile")
+def owner_profile_download():
+    """Portable profile only: never expose its internal progress manifest."""
+    from owner_profile import paths
+    path, _, _ = paths(register.VAULT_PATH)
+    try:
+        payload = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return jsonify({"status": "error", "reason": "profile not bootstrapped"}), 404
+    except (OSError, UnicodeError):
+        return jsonify({"status": "error", "reason": "profile could not be read"}), 500
+    headers = {"Cache-Control": "no-store"}
+    if request.args.get("download") == "1":
+        headers["Content-Disposition"] = 'attachment; filename="Rupert.md"'
+    return Response(payload, mimetype="text/plain", headers=headers)
 
 
 @app.route("/archive")

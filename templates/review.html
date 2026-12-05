@@ -2,6 +2,16 @@
 {% block title %}weekly review · project register{% endblock %}
 {% block content %}
 <h1>weekly Gemini review</h1>
+<section class="panel">
+  <h2>About Rupert</h2>
+  <p class="hint">Portable personal AI context, maintained alongside weekly reviews.</p>
+  {% if profile_exists %}
+    <p><a href="{{ url_for('owner_profile_download') }}">View profile</a> &middot;
+       <a href="{{ url_for('owner_profile_download', download=1) }}">Download Rupert.md</a></p>
+  {% else %}
+    <p class="dim">Profile not bootstrapped yet. See docs/OWNER-PROFILE.md for the one-off archive import command.</p>
+  {% endif %}
+</section>
 <p class="hint">Reviews are created each Sunday at 04:00 and saved in <code>projects/_estate/review-YYYY-MM-DD.md</code>.</p>
 {% if latest %}
   <p class="dim">Latest: {{ latest.name }}</p>

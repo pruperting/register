@@ -566,6 +566,8 @@ def main():
     existing = root / f'review-{today:%Y-%m-%d}.md'
     if existing.exists() and not (args.dry_run or args.stdout):
         print(f'Review already exists for {today}; no duplicate call', file=sys.stderr)
+        import owner_profile
+        owner_profile.run_scheduled(vault)
         return
     previous, prior_review, prior_date = _previous_week(root, today)
     current, excluded, archived = _weekly_inventory(vault)
@@ -621,6 +623,8 @@ def main():
     out = root / f'review-{today:%Y-%m-%d}.md'
     register._atomic_write(out, output)
     print(f'written: {out}', file=sys.stderr)
+    import owner_profile
+    owner_profile.run_scheduled(vault)
 
 
 if __name__ == "__main__":
