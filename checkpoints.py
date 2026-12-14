@@ -187,7 +187,47 @@ def select(p):
             break
         head = children[0]; visited.add(head['id']); parent = head['id']
     if len(visited) != len(snapshots):
-        raise ValueError('checkpoint ancestry is missing/stale, or legacy evidence changed; current published checkpoint retained')
+        disconnected = sorted(
+            (s for key, s in snapshots.items() if key not in visited),
+            key=lambda s: s['path'],
+        )
+
+        details = '; '.join(
+            f"{s['path']} (based_on: {s['parent']})"
+            for s in disconnected
+        )
+
+        root_checkpoints = [
+            s for s in disconnected if s['parent'] == 'ROOT'
+        ]
+
+        if legacy and root_checkpoints:
+            legacy_paths = '; '.join(
+                sorted(f['path'] for f in legacy)
+            )
+            raise ValueError(
+                'Checkpoint ancestry mismatch: a ROOT checkpoint cannot '
+                'be imported while legacy handoffs exist. '
+                f'Legacy handoffs detected: {legacy_paths}. '
+                f'Expected starting ancestry: {seed}. '
+                f'Unreachable checkpoints: {details}. '
+                'If the legacy files are design or reference documents, '
+                'move them outside the handoffs directory and retry. '
+                'If they are genuine historical handoffs, retain them '
+                'and create a checkpoint based on the correct ancestry. '
+                'See Help for folder guidance'
+            )
+
+        raise ValueError(
+            'Checkpoint ancestry is missing or stale, '
+            'or legacy evidence has changed. '
+            f'Expected chain seed: {seed}. '
+            f'Last reachable parent: {parent}. '
+            f'Unreachable checkpoints: {details}. '
+            'Check for missing ancestor files or changed legacy evidence. '
+            'Restore the original evidence or correct the invalid upload. '
+            'See Help for guidance'
+        )
     return head, seed
 
 

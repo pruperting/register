@@ -1,0 +1,179 @@
+{% extends "base.html" %}
+{% block title %}help · project register{% endblock %}
+{% block content %}
+
+<h1>register help</h1>
+
+<div class="panel md">
+
+<h2>What Register does</h2>
+
+<p>Register maintains the current state of your projects using complete
+Markdown checkpoints written by your AI assistant. It provides a human
+summary, portable AI context, historical knowledge and outstanding
+project tasks.</p>
+
+<p>Routine checkpoint imports are deterministic and make no AI calls.</p>
+
+<h2>Project folders</h2>
+
+<p>Each project has its own directory in the Obsidian vault.
+Keep reference documents separate from checkpoint history.</p>
+
+<pre>projects/
+  Example/
+    _project.md
+    design-document.md
+    implementation-plan.md
+    research-notes.md
+    Example_summary.md
+    Example_CONTEXT.md
+    Example_RETIRED.md
+    handoffs/
+      2026-12-14-project-update.md
+      2026-12-14-project-update-retired.md</pre>
+
+<table>
+<thead>
+<tr><th>Document</th><th>Location</th></tr>
+</thead>
+<tbody>
+<tr>
+<td>Complete AI checkpoint</td>
+<td><code>projects/Example/handoffs/</code></td>
+</tr>
+<tr>
+<td>Retired knowledge sidecar</td>
+<td><code>projects/Example/handoffs/</code></td>
+</tr>
+<tr>
+<td>Genuine historical handoff</td>
+<td><code>projects/Example/handoffs/</code></td>
+</tr>
+<tr>
+<td>Design documents and specifications</td>
+<td><code>projects/Example/</code></td>
+</tr>
+<tr>
+<td>Research, plans and reference material</td>
+<td><code>projects/Example/</code></td>
+</tr>
+</tbody>
+</table>
+
+<h3>Important: reference documents</h3>
+
+<p>Do not place ordinary design documents or reference notes inside
+the <code>handoffs/</code> directory. Register treats Markdown files
+in that directory as handoff evidence.</p>
+
+<p>Files elsewhere may also be classified as handoffs if their
+filename starts with <code>handoff</code> or <code>context</code>,
+or their frontmatter type is <code>handoff</code>,
+<code>context</code>, <code>summary</code> or <code>debrief</code>.</p>
+
+<p>Use descriptive filenames such as <code>design-document.md</code>
+for ordinary reference material.</p>
+
+<h2>Starting a new project</h2>
+
+<ol>
+<li>Create the project in Register.</li>
+<li>Open its project page and use its project-specific handoff prompt.</li>
+<li>Give the prompt to the AI that has been working on the project.</li>
+<li>Save the resulting checkpoint and retired sidecar, if supplied,
+in the project's <code>handoffs/</code> directory.</li>
+<li>Wait for the files to sync, then select
+<strong>import latest checkpoint</strong>.</li>
+</ol>
+
+<p>A new project with no historical handoffs starts with
+<code>ROOT</code> ancestry. A project with legacy handoffs has
+a different starting identity.</p>
+
+<h2>Continuing an existing project</h2>
+
+<ol>
+<li>Open the project in Register.</li>
+<li>Use <strong>copy AI context</strong> or
+<strong>download AI context</strong>.</li>
+<li>Provide that context to your AI assistant at the start
+of a new conversation.</li>
+<li>At the end of the session, give the AI the current
+project-specific handoff prompt.</li>
+<li>Save both resulting documents, if a pair is supplied,
+and import the latest checkpoint.</li>
+</ol>
+
+<p>The checkpoint is a complete replacement of the previous
+project state. Its parent identity connects it to the existing
+checkpoint history.</p>
+
+<h2>Generated documents</h2>
+
+<p>Register manages these documents automatically:</p>
+
+<ul>
+<li><code>_project.md</code> — project metadata.</li>
+<li><code>Example_summary.md</code> — human-readable summary.</li>
+<li><code>Example_CONTEXT.md</code> — current AI context.</li>
+<li><code>Example_RETIRED.md</code> — accumulated retired knowledge.</li>
+</ul>
+
+<p>Do not manually edit the generated summary, context or retired
+knowledge documents. Update the project through a new checkpoint instead.</p>
+
+<h2>Troubleshooting checkpoint imports</h2>
+
+<h3>ROOT ancestry mismatch</h3>
+
+<p>A first checkpoint declares <code>ROOT</code>, but Register
+has found legacy handoff evidence.</p>
+
+<p>If an ordinary design or reference document has been placed
+inside <code>handoffs/</code>, move it into the main project
+directory and retry the import. Check that its filename and
+frontmatter do not otherwise classify it as a handoff.</p>
+
+<p>If the legacy handoffs are genuine project history, retain
+them. Preserve the unaccepted checkpoint pair outside the scanned
+vault temporarily, obtain the correct project-specific handoff
+prompt and create a complete checkpoint accounting for that history.</p>
+
+<h3>Missing or stale ancestry</h3>
+
+<p>A checkpoint refers to a parent that Register cannot reach.
+Check that all earlier checkpoint files have synced and that
+historical handoffs have not been removed or edited.</p>
+
+<p>Do not change parent IDs arbitrarily or delete accepted
+checkpoint history to bypass validation.</p>
+
+<h3>Conflicting checkpoints</h3>
+
+<p>Two or more checkpoints were created from the same parent.
+Use the project-specific reconciliation prompt to resolve
+the competing versions explicitly.</p>
+
+<h3>Missing retired sidecar</h3>
+
+<p>A checkpoint that declares a retired sidecar must be
+accompanied by its matching retirement document. Check that
+both files have arrived and their metadata matches.</p>
+
+<h2>AI calls and costs</h2>
+
+<ul>
+<li>Import latest checkpoint: no AI calls.</li>
+<li>Copy or download AI context: no AI calls.</li>
+<li>Compress: deterministic, no AI calls.</li>
+<li>Gemini bootstrap: uses the Gemini API.</li>
+<li>Weekly review and personal profile updates: may use
+the Gemini API when there is new evidence.</li>
+</ul>
+
+<p>Do not run a Gemini bootstrap just to resolve an ancestry error.
+Correct the underlying file or checkpoint issue first.</p>
+
+</div>
+{% endblock %}

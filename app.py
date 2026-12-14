@@ -203,6 +203,11 @@ def detail(name):
 
 
 
+@app.route("/help")
+def help_page():
+    return render_template("help.html")
+
+
 @app.route("/compress")
 def compress_page():
     return render_template(
