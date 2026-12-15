@@ -31,6 +31,28 @@ app.secret_key = os.environ.get("SECRET_KEY", "dev-key")
 VAULT_NAME = os.environ.get("OBSIDIAN_VAULT_NAME", "Obsidian")
 COMPRESS_MAX_MB = int(os.environ.get("COMPRESS_MAX_MB", "20"))
 
+# Owner instructions supplied to every AI context export.
+# This is an export-only overlay, not canonical checkpoint evidence.
+WORKSPACE_EXPORT_RULE = """WORKSPACE — mandatory owner instructions for all project changes
+(Supplied by Register at export time; not part of the immutable checkpoint.)
+
+- Before making changes, back up the existing setup into the project's backups/ directory.
+- Keep backups/ excluded from Git and Docker build contexts because backups may contain .env and other sensitive configuration.
+- Put downloaded update ZIPs, patches, helper scripts, extracted archives, temporary clones and test copies in a dedicated temporary working directory.
+- Create that directory using: WORK="$(mktemp -d /tmp/<project>-work-XXXX)"
+- Replace <project> with the actual project name.
+- When providing downloadable ZIPs or patches, include instructions to transfer or move them into the temporary workspace before extraction or installation. Do not leave disposable copies in Downloads, the home directory or the deployment directory.
+- Installation and update instructions must include cleanup after use, including on failure where safe.
+- For shell command sequences, prefer automatic cleanup using: trap 'rm -rf -- "$WORK"' EXIT
+- Keep the cleanup scoped to the temporary directory created for that operation. Never delete unrelated files or directories.
+- Never leave temporary update ZIPs, patch scripts, *.patch, *.pre-*, *.bak-*, disposable clones or extracted working copies in the home or deployment directory.
+- Preserve intentional backups in backups/, persistent project data, configuration, installed applications and files deliberately retained by the owner.
+- Apply these instructions whenever generating code, patches, downloadable updates or commands for the owner to execute.
+- These are standing owner requirements, not optional suggestions.
+
+--- END REGISTER WORKSPACE RULE ---"""
+
+
 
 @app.template_filter("markdown")
 def markdown_filter(text):
@@ -295,6 +317,12 @@ def api_context(name):
     try:
         text = checkpoints.export_context(name, compact=request.args.get("compact") == "1")
         text = obsidian_tasks.context_overlay(name, text)
+        first, separator, rest = text.partition("\n")
+        text = (
+            first + separator + "\n"
+            + WORKSPACE_EXPORT_RULE + "\n\n"
+            + rest
+        )
     except ValueError as e:
         return jsonify({"status": "error", "reason": str(e)}), 409
     return Response(text, mimetype="text/plain", headers=headers)
