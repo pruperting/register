@@ -142,10 +142,12 @@ def test_search_updates_and_filters(indexed):
     assert not project_search.search("matching")
 
 
-def test_note_cache_invalidates_on_file_edits_and_membership(indexed):
+@pytest.mark.parametrize("note_dir", ["daily", "Daily Notes/nested"])
+def test_note_cache_invalidates_on_file_edits_and_membership(indexed, monkeypatch, note_dir):
+    monkeypatch.setenv("DAILY_NOTES_DIR", note_dir)
     root, project, db = indexed
-    daily = root / "daily"
-    daily.mkdir()
+    daily = root / note_dir
+    daily.mkdir(parents=True)
     note = daily / "2026-12-20.md"
     note.write_text("## Existing projects\n### [[Demo]]\n- [ ] task")
     assert obsidian_tasks.scan()["tasks"][0]["done"] is False
