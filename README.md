@@ -276,3 +276,9 @@ Original handoffs and retirement sidecars remain the underlying evidence.
 This is structural validation only: Register cannot guarantee the AI copied
 every retired fact. Archive errors are reported under `retired_knowledge`
 and do not silently modify or merge anything into active state.
+
+### Local performance index
+
+Register uses a rebuildable SQLite index for derived reads, while Markdown
+remains authoritative. See [local index and performance](docs/LOCAL-INDEX.md)
+for setup, freshness, search filtering, timing and rebuilding.

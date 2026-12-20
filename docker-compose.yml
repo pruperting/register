@@ -15,15 +15,17 @@ services:
     ports:
       - "${PORT:-5557}:5000"
     volumes:
-      # The vault is the entire database — must be writable.
+      # The vault is authoritative — must be writable.
       # Set VAULT_HOST_PATH in .env to your Obsidian vault.
       - ${VAULT_HOST_PATH:?set VAULT_HOST_PATH in .env}:/vault
+      - ./data:/data
     environment:
       - LOCAL_AI_MAX_INPUT_TOKENS=${LOCAL_AI_MAX_INPUT_TOKENS:-8000}
       - LOCAL_AI_MAX_SOURCE_DOCS=${LOCAL_AI_MAX_SOURCE_DOCS:-12}
       - LARGE_PROJECT_BATCH_DOCS=${LARGE_PROJECT_BATCH_DOCS:-6}
       - LARGE_PROJECT_BATCH_TOKENS=${LARGE_PROJECT_BATCH_TOKENS:-5000}
       - VAULT_PATH=/vault
+      - REGISTER_INDEX_PATH=${REGISTER_INDEX_PATH-/data/register.db}
       - CHECKPOINT_HARD_MAX_TOKENS=${CHECKPOINT_HARD_MAX_TOKENS:-25000}
       - DAILY_NOTES_DIR=${DAILY_NOTES_DIR:-daily}
       - SECRET_KEY=${SECRET_KEY:-change-me}
@@ -51,4 +53,4 @@ services:
       - WEEKLY_SYNTHESIS_DAY=${WEEKLY_SYNTHESIS_DAY:-sun}
       - WEEKLY_SYNTHESIS_HOUR=${WEEKLY_SYNTHESIS_HOUR:-4}
       - CONTEXT_VERIFY_REPAIRS=${CONTEXT_VERIFY_REPAIRS:-1}
-# No named volumes: the app is stateless. Everything lives in the vault.
+# No named volumes: authoritative state lives in the vault; ./data is a disposable index.

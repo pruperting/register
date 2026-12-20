@@ -8,6 +8,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 import register
+import vault_index
 
 HEADING = re.compile(r"^#{2,4}\s+(.+?)\s*$")
 PROJECT_LINK = re.compile(r"^\[\[([^]|#]+)(?:\|[^]]+)?\]\]$")
@@ -50,64 +51,77 @@ def _notes():
     return sorted(candidates, reverse=True)[:MAX_FILES]
 
 
+def _scan_note(path, names):
+    tasks, updates, unmatched = [], [], []
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+        rel = path.relative_to(register.VAULT_PATH).as_posix()
+    except (OSError, UnicodeError, ValueError):
+        return None
+    section = None
+    project = None
+    fence = False
+    in_frontmatter = bool(lines and lines[0].strip() == "---")
+    for n, line in enumerate(lines, 1):
+        if in_frontmatter:
+            if n > 1 and line.strip() == "---":
+                in_frontmatter = False
+            continue
+        if FENCE.match(line):
+            fence = not fence
+            continue
+        if fence:
+            continue
+        heading = HEADING.match(line)
+        if heading:
+            title = heading.group(1).strip()
+            if line.startswith("## "):
+                section = title.casefold()
+                project = None
+            else:
+                link = PROJECT_LINK.fullmatch(title)
+                project = link.group(1).strip() if link else None
+                if section not in ("existing projects", "project updates", "new projects / ideas"):
+                    project = None
+            continue
+        if not project:
+            continue
+        match = TASK.match(line)
+        if match:
+            checked, content = match.groups()
+            item = {"id": hashlib.sha256((rel + ":" + str(n) + ":" + content).encode()).hexdigest()[:20],
+                    "project": project if project in names else None,
+                    "claimed_project": project, "text": content,
+                    "done": checked.lower() == "x",
+                    "priority": "high" if PRIORITY.search(content) else "normal",
+                    "path": rel, "line": n, "date": path.stem, "source": "obsidian"}
+            if item["project"]:
+                tasks.append(item)
+            else:
+                unmatched.append(item)
+        elif project in names and section in ("existing projects", "project updates"):
+            bullet = BULLET.match(line)
+            if bullet and not line.lstrip().startswith(("- [", "* [")):
+                updates.append({"project": project, "text": bullet.group(1),
+                                "path": rel, "line": n, "date": path.stem})
+    return {"tasks": tasks, "updates": updates, "unassigned": unmatched}
+
+
 def scan():
-    """Return actionable note tasks and project updates; never mutate notes."""
+    """Current read-only note tasks; reparse only changed note files."""
     names = active_names()
     tasks, updates, unmatched = [], [], []
-    for path in _notes():
-        try:
-            lines = path.read_text(encoding="utf-8").splitlines()
-            rel = path.relative_to(register.VAULT_PATH).as_posix()
-        except (OSError, UnicodeError, ValueError):
-            continue
-        section = None
-        project = None
-        fence = False
-        in_frontmatter = bool(lines and lines[0].strip() == "---")
-        for n, line in enumerate(lines, 1):
-            if in_frontmatter:
-                if n > 1 and line.strip() == "---":
-                    in_frontmatter = False
-                continue
-            if FENCE.match(line):
-                fence = not fence
-                continue
-            if fence:
-                continue
-            heading = HEADING.match(line)
-            if heading:
-                title = heading.group(1).strip()
-                if line.startswith("## "):
-                    section = title.casefold()
-                    project = None
-                else:
-                    link = PROJECT_LINK.fullmatch(title)
-                    project = link.group(1).strip() if link else None
-                    if section not in ("existing projects", "project updates", "new projects / ideas"):
-                        project = None
-                continue
-            if not project:
-                continue
-            match = TASK.match(line)
-            if match:
-                checked, content = match.groups()
-                item = {"id": hashlib.sha256((rel + ":" + str(n) + ":" + content).encode()).hexdigest()[:20],
-                        "project": project if project in names else None,
-                        "claimed_project": project, "text": content,
-                        "done": checked.lower() == "x",
-                        "priority": "high" if PRIORITY.search(content) else "normal",
-                        "path": rel, "line": n, "date": path.stem, "source": "obsidian"}
-                if item["project"]:
-                    tasks.append(item)
-                else:
-                    unmatched.append(item)
-            elif project in names and section in ("existing projects", "project updates"):
-                bullet = BULLET.match(line)
-                if bullet and not line.lstrip().startswith(("- [", "* [")):
-                    updates.append({"project": project, "text": bullet.group(1),
-                                    "path": rel, "line": n, "date": path.stem})
+    with vault_index.batch():
+        for path in _notes():
+            data = vault_index.file_value(register.VAULT_PATH, "note_tasks", path,
+                       lambda: _scan_note(path, names), extra=sorted(names))
+            if data:
+                tasks.extend(data["tasks"])
+                updates.extend(data["updates"])
+                unmatched.extend(data["unassigned"])
     tasks.sort(key=lambda t: (t["done"], t["priority"] != "high", -int(t["date"].replace("-", "")), t["path"], t["line"]))
     return {"tasks": tasks, "updates": updates, "unassigned": unmatched}
+
 
 
 def project_inbox(name, data=None):
@@ -143,33 +157,44 @@ def project_index():
     return "# Register project index\n\nGenerated from Register. Copy an exact link into the Existing projects section of your daily note.\n\n" + "".join(f"- [[{p['name']}]]\n" for p in projects)
 
 
-def checkpoint_tasks(name):
+def checkpoint_tasks(name, p=None):
     """Extract OPEN/NEXT from an accepted snapshot, without changing state."""
     import checkpoints
     import herald_status
-    result = register.refresh_project(name)
+    p = p if p is not None else register.project(name)
+    if not p:
+        return []
+    result = checkpoints.display_result(p)
     if result.get("status") not in ("generated", "fresh"):
         return []
     info = register.context_info(name)
     if info.get("context_source_mode") != "conversation-checkpoint":
         return []
-    context = info.get("context") or ""
-    items = []
-    for section in ("NEXT", "OPEN"):
-        for i, value in enumerate(herald_status._section_items(context, section, limit=100)):
-            if value.strip() == "-":
-                continue
-            items.append({"project": name, "text": value, "source": "checkpoint",
-                          "priority": "normal", "done": False, "section": section,
-                          "id": hashlib.sha256(f"{name}:{section}:{i}:{value}".encode()).hexdigest()[:20]})
-    return items
+    def extract():
+        context = info.get("context") or ""
+        items = []
+        for section in ("NEXT", "OPEN"):
+            for i, value in enumerate(herald_status._section_items(context, section, limit=100)):
+                if value.strip() == "-":
+                    continue
+                items.append({"project": name, "text": value, "source": "checkpoint",
+                              "priority": "normal", "done": False, "section": section,
+                              "id": hashlib.sha256(f"{name}:{section}:{i}:{value}".encode()).hexdigest()[:20]})
+        return items
+
+    return vault_index.file_value(register.VAULT_PATH, "checkpoint_tasks",
+        register.project_dir(name) / register.context_name(name), extract,
+        extra=result.get("checkpoint_id"))
 
 
 def dashboard():
     data = scan()
     all_tasks = [t for t in data["tasks"] if not t["done"]]
-    for p in sorted(active_names()):
-        all_tasks.extend(checkpoint_tasks(p))
+    projects = {p["name"]: p for p in register.project_list()
+                if not p["archived"] and p["name"] != "_estate"}
+    with vault_index.batch():
+        for name, p in sorted(projects.items()):
+            all_tasks.extend(checkpoint_tasks(name, p))
     all_tasks.sort(key=lambda t: (t["source"] != "obsidian", t["priority"] != "high",
                                   t.get("section") != "NEXT", t["project"], t["text"]))
     return {"tasks": all_tasks, "unassigned": data["unassigned"],

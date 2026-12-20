@@ -1,10 +1,8 @@
 """Project register core.
 
-Deliberately has no database, no vector store, no embeddings and no search
-index. The Obsidian vault IS the database: projects are folders, state is
-frontmatter, summaries are markdown files. That means nothing to re-index,
-nothing to corrupt, nothing to back up separately (Syncthing and borg
-already cover the vault), and the app starts instantly.
+The Obsidian vault is the source of truth: projects are folders, state is
+frontmatter, and summaries are Markdown. A disposable SQLite index caches
+derived reads, never owns project evidence or needs a separate backup.
 
 Complete handoff snapshots are reconciled by the conversation AI. Register
 validates/imports them and displays their human summary without further AI
@@ -18,6 +16,8 @@ import os
 import re
 import time
 import math
+import threading
+import vault_index
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -94,7 +94,7 @@ def _migrate_legacy_archives(projects_root: Path) -> None:
         meta_path = src / "_project.md"
         if not meta_path.exists():
             continue
-        parsed = _read(meta_path)
+        parsed = _read_view(meta_path)
         if not parsed:
             continue
         meta, _ = parsed
@@ -160,20 +160,25 @@ _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$")
 
 _cache: dict = {}
 _CACHE_TTL = 30
+_cache_lock = threading.RLock()
 
 
 def _cached(key: str, fn):
-    now = time.time()
-    hit = _cache.get(key)
-    if hit and now - hit[0] < _CACHE_TTL:
-        return hit[1]
-    val = fn()
-    _cache[key] = (now, val)
-    return val
+    with _cache_lock:
+        now = time.monotonic()
+        key = (str(VAULT_PATH), key)
+        hit = _cache.get(key)
+        if hit and now - hit[0] < _CACHE_TTL:
+            return hit[1]
+        with vault_index.batch():
+            val = fn()
+        _cache[key] = (time.monotonic(), val)
+        return val
 
 
 def invalidate():
-    _cache.clear()
+    with _cache_lock:
+        _cache.clear()
 
 
 # ── reading the vault ───────────────────────────────────────────────
@@ -186,6 +191,22 @@ def _read(path: Path):
     except Exception as e:
         logger.warning("cannot parse %s: %s", path, e)
         return None
+
+
+def _scan_metadata(path):
+    def read():
+        parsed = _read(path)
+        if parsed is None:
+            return None
+        meta = parsed[0]
+        return {k: meta[k] for k in ("project", "type", "title") if k in meta}
+    return vault_index.file_value(VAULT_PATH, "membership", path, read)
+
+
+def _read_view(path):
+    """Cache derived project metadata/summary/context, never source transcripts."""
+    return vault_index.file_value(VAULT_PATH, "view", path, lambda: _read(path))
+
 
 
 def _is_generated_or_junk(filename: str) -> bool:
@@ -288,10 +309,9 @@ def _scan() -> dict:
             continue
         if _is_generated_or_junk(path.name):
             continue
-        parsed = _read(path)
-        if parsed is None:
+        meta = _scan_metadata(path)
+        if meta is None:
             continue
-        meta, _ = parsed
         claimed, claim_source = _claimed_project(path, meta)
         if not claimed:
             continue
@@ -398,7 +418,7 @@ def get_meta(name: str) -> dict:
            "favourite": False, "notes": "", "has_meta": False}
     if not path.exists():
         return out
-    parsed = _read(path)
+    parsed = _read_view(path)
     if parsed is None:
         return out
     meta, content = parsed
@@ -500,7 +520,7 @@ def summary_info(name: str) -> dict:
         return {"has_summary": False, "summary": "", "summary_at": "",
                 "summarised_through": 0.0, "summary_by": "",
                 "summary_source_mode": "", "summary_source_digest": ""}
-    parsed = _read(path)
+    parsed = _read_view(path)
     if parsed is None:
         return {"has_summary": False, "summary": "", "summary_at": "",
                 "summarised_through": 0.0, "summary_by": "",
@@ -524,7 +544,7 @@ def context_info(name: str) -> dict:
                 "context_through": 0.0, "context_by": "",
                 "context_tokens": 0, "context_verified": False,
                 "context_source_mode": "", "context_source_digest": ""}
-    parsed = _read(path)
+    parsed = _read_view(path)
     if parsed is None:
         return {"has_context": False, "context": "", "context_at": "",
                 "context_through": 0.0, "context_by": "",

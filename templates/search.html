@@ -3,9 +3,20 @@
 {% block content %}
 <h1>search project files</h1>
 <p>Search words or exact phrases across Markdown and text files in active Register project folders. Results show the project, file, line and matching context.</p>
-<form action="{{ url_for('search_page') }}" method="get" style="display:flex;gap:.5rem;margin:1rem 0">
+<form action="{{ url_for('search_page') }}" method="get" style="display:flex;flex-wrap:wrap;gap:.5rem;margin:1rem 0">
   <input type="search" name="q" value="{{ query }}" maxlength="120" placeholder="Word or phrase" aria-label="Search project files" style="flex:1;min-width:0" required>
   <button type="submit">search</button>
+  <div style="flex-basis:100%;display:flex;gap:.75rem;flex-wrap:wrap;align-items:center">
+    <label>Project <select name="project"><option value="">All active projects</option>
+      {% for name in projects %}<option value="{{ name }}" {% if filters.project == name %}selected{% endif %}>{{ name }}</option>{% endfor %}
+    </select></label>
+    <label>File type <select name="kind">
+      <option value="">All</option><option value="markdown" {% if filters.kind == 'markdown' %}selected{% endif %}>Markdown</option>
+      <option value="text" {% if filters.kind == 'text' %}selected{% endif %}>Text</option>
+    </select></label>
+    <label>Modified from <input type="date" name="modified_from" value="{{ filters.modified_from }}"></label>
+    <label>To <input type="date" name="modified_to" value="{{ filters.modified_to }}"></label>
+  </div>
 </form>
 {% if query %}
   <p>{{ results|length }} matching locations{% if results|length >= 100 %} (first 100 only){% endif %} for <strong>{{ query }}</strong></p>

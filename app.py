@@ -21,6 +21,7 @@ import checkpoints
 import retired_knowledge
 import obsidian_tasks
 import project_search
+import vault_index
 
 logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -52,6 +53,22 @@ WORKSPACE_EXPORT_RULE = """WORKSPACE — mandatory owner instructions for all pr
 
 --- END REGISTER WORKSPACE RULE ---"""
 
+
+
+@app.before_request
+def _request_started():
+    from flask import g
+    g.register_started = time.perf_counter()
+
+
+@app.after_request
+def _request_timing(response):
+    from flask import g
+    elapsed = (time.perf_counter() - g.register_started) * 1000
+    response.headers["Server-Timing"] = f"register;dur={elapsed:.1f}"
+    if elapsed >= 500:
+        logger.info("slow request %s %s %.0fms", request.method, request.endpoint, elapsed)
+    return response
 
 
 @app.template_filter("markdown")
@@ -121,10 +138,6 @@ def job(key):
 # ── pages ───────────────────────────────────────────────────────────
 @app.route("/")
 def index():
-    register.invalidate()
-    for item in register.project_list():
-        if not item["archived"] and item["handoff_count"]:
-            register.refresh_project(item["name"])
     projects = register.project_list()
     active = [p for p in projects if not p["archived"]]
     archived = [p for p in projects if p["archived"]]
@@ -161,14 +174,19 @@ def api_obsidian_project_index():
 @app.route("/search")
 def search_page():
     query = request.args.get("q", "")
-    results = project_search.search(query)
-    return render_template("search.html", query=query, results=results)
+    filters = {key: request.args.get(key, "") for key in
+               ("project", "kind", "modified_from", "modified_to")}
+    results = project_search.search(query, **filters)
+    return render_template("search.html", query=query, results=results,
+                           projects=project_search.available_projects(), filters=filters)
 
 
 @app.route("/api/search")
 def api_search():
     query = request.args.get("q", "")
-    return jsonify({"query": query, "results": project_search.search(query)})
+    filters = {key: request.args.get(key, "") for key in
+               ("project", "kind", "modified_from", "modified_to")}
+    return jsonify({"query": query, "results": project_search.search(query, **filters)})
 
 
 @app.route("/review")
@@ -215,8 +233,10 @@ def detail(name):
     p = register.project(name)
     if not p:
         return redirect(url_for("index"))
-    result = register.refresh_project(name)
+    result = checkpoints.display_result(p)
     p = register.project(name)
+    if not p:
+        return redirect(url_for("index"))
     p = {**p, "checkpoint_result": result, **register.context_info(name)}
     return render_template("detail.html", p=p, statuses=register.STATUSES,
                            checkpoint_max=checkpoints.HARD_MAX_TOKENS,
@@ -302,18 +322,10 @@ def api_retired(name):
 def api_context(name):
     if request.method == "POST":
         return _start(f"checkpoint:{name}", lambda: register.refresh_project(name))
-    result = register.refresh_project(name)
-    if result.get("status") == "error":
-        return jsonify(result), 409
-    p = register.project(name)
-    if not p:
-        return jsonify({"status": "error", "reason": "project not found"}), 404
-    info = register.context_info(p["name"])
-    if not info["has_context"]:
-        return jsonify({"status": "error", "reason": "context not generated"}), 404
+    # export_context performs the live validation and publication once.
     headers = {}
     if request.args.get("download") == "1":
-        headers["Content-Disposition"] = f'attachment; filename="{register.context_name(p["name"])}"'
+        headers["Content-Disposition"] = f'attachment; filename="{register.context_name(name)}"'
     try:
         text = checkpoints.export_context(name, compact=request.args.get("compact") == "1")
         text = obsidian_tasks.context_overlay(name, text)
@@ -324,7 +336,8 @@ def api_context(name):
             + rest
         )
     except ValueError as e:
-        return jsonify({"status": "error", "reason": str(e)}), 409
+        code = 404 if str(e) in ("no checkpoint available; bootstrap first", "project not found") else 409
+        return jsonify({"status": "error", "reason": str(e), "ai_calls": 0}), code
     return Response(text, mimetype="text/plain", headers=headers)
 
 
@@ -395,9 +408,10 @@ def api_create():
 
 @app.route("/api/refresh", methods=["POST"])
 def api_refresh():
-    register.invalidate()
-    results = {p["name"]: register.refresh_project(p["name"]) for p in register.project_list()
-               if not p["archived"] and p["handoff_count"]}
+    if request.args.get("rebuild") == "1":
+        if not vault_index.reset(register.VAULT_PATH):
+            return jsonify({"status": "error", "reason": "could not reset local index"}), 503
+    results = checkpoints.refresh_inventory(force=True)
     return jsonify({"status": "ok", "projects": len(register.all_projects()), "checkpoints": results})
 
 
@@ -530,6 +544,17 @@ def api_stats():
 # Import/repair checkpoints; bounded one-time Gemini bootstrap for missing heads.
 
 
+def scheduled_vault_index():
+    try:
+        checkpoints.refresh_inventory()
+        # Warm only bounded active-project search content and daily task data.
+        project_search.warm_index()
+        obsidian_tasks.scan()
+    except Exception:
+        logger.exception("Register index refresh failed; explicit imports still read Markdown")
+
+
+
 def scheduled_refresh():
     result = checkpoints.nightly_refresh(
         max_bootstraps=int(os.environ.get('NIGHTLY_BOOTSTRAP_MAX', '5')),
@@ -606,6 +631,12 @@ if _enabled("HERALD_STATUS_EXPORT", "true"):
 _sched.add_job(scheduled_project_index, "cron", hour="6,18", minute=0,
                id="obsidian_index", coalesce=True, max_instances=1)
 _sched_jobs += 1
+if vault_index.enabled():
+    _sched.add_job(scheduled_vault_index, "interval", seconds=30,
+                   next_run_time=datetime.now(timezone.utc),
+                   id="vault_index", coalesce=True, max_instances=1)
+    _sched_jobs += 1
+
 if _sched_jobs:
     _sched.start()
 try:
