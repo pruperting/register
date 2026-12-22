@@ -163,3 +163,9 @@ details summary { cursor: pointer; color: var(--dim); font-size: .82rem; padding
 @media (max-width: 650px) {
   .compress-stats { grid-template-columns: repeat(2, minmax(0,1fr)); }
 }
+
+/* Homer tile form */
+.homer-form:not([hidden]) { display: grid; gap: .6rem; }
+.homer-form label { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); align-items: center; color: var(--dim); }
+.homer-form input, .homer-form select { width: 100%; box-sizing: border-box; background: var(--bg); color: var(--text);
+  border: 1px solid var(--border); border-radius: 4px; padding: .4rem .5rem; font: inherit; }

@@ -415,7 +415,8 @@ def project_list() -> list[dict]:
 def get_meta(name: str) -> dict:
     path = project_dir(name) / "_project.md"
     out = {"description": "", "status": "", "repo": "", "archived": False,
-           "favourite": False, "notes": "", "has_meta": False}
+           "favourite": False, "notes": "", "has_meta": False,
+           "url": "", "homer_group": "", "homer_name": "", "homer_icon": "", "homer_tag": ""}
     if not path.exists():
         return out
     parsed = _read_view(path)
@@ -430,6 +431,8 @@ def get_meta(name: str) -> dict:
         "archived": bool(meta.get("archived", False)),
         "favourite": meta.get("favourite", False) is True,
         "notes": content.strip(),
+        **{k: str(meta.get(k, "") or "").strip()
+           for k in ("url", "homer_group", "homer_name", "homer_icon", "homer_tag")},
     })
     return out
 

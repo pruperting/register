@@ -19,6 +19,9 @@ services:
       # Set VAULT_HOST_PATH in .env to your Obsidian vault.
       - ${VAULT_HOST_PATH:?set VAULT_HOST_PATH in .env}:/vault
       - ./data:/data
+      # Optional: Homer's folder (the one containing assets/), for dashboard tiles.
+      # Unset, this just re-mounts ./data and the Homer feature stays off.
+      - ${HOMER_HOST_PATH:-./data}:/homer
     environment:
       - LOCAL_AI_MAX_INPUT_TOKENS=${LOCAL_AI_MAX_INPUT_TOKENS:-8000}
       - LOCAL_AI_MAX_SOURCE_DOCS=${LOCAL_AI_MAX_SOURCE_DOCS:-12}

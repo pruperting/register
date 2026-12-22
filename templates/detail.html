@@ -33,6 +33,8 @@
     {% if p.repo %}edit repo{% else %}link repo{% endif %}
   </button>
   {% if p.repo %}<a href="{{ p.repo }}" class="ghost sm" target="_blank">open repo ↗</a>{% endif %}
+  {% if p.url.startswith(('http://', 'https://')) %}<a href="{{ p.url }}" class="ghost sm" target="_blank">open app ↗</a>{% endif %}
+  {% if homer_enabled and not p.archived %}<button type="button" class="ghost sm" id="homer-btn">Homer tile</button>{% endif %}
   <button class="ghost sm"
           data-prompt="/prompt?project={{ p.name | urlencode }}"
           title="End-of-session handoff prompt with this project's current checkpoint">handoff prompt</button>
@@ -42,6 +44,22 @@
     {% if p.archived %}unarchive{% else %}archive{% endif %}
   </button>
 </div>
+
+{% if homer_enabled and not p.archived %}
+<form class="panel homer-form" id="homer-form" hidden>
+  <h2>Homer tile</h2>
+  <label>URL <input name="url" type="url" required placeholder="http://192.168.1.10:8000/"></label>
+  <label>description <input name="description" maxlength="120" placeholder="a few words, shown under the name"></label>
+  <label>group <select name="homer_group" required></select></label>
+  <label>name <input name="homer_name" maxlength="60"></label>
+  <label>icon <input name="homer_icon" maxlength="60"></label>
+  <label>tag <input name="homer_tag" maxlength="30" placeholder="host name"></label>
+  <div>
+    <button class="ghost sm" id="homer-save">save to Homer</button>
+    <button type="button" class="ghost sm" id="homer-remove" hidden>remove tile</button>
+  </div>
+</form>
+{% endif %}
 
 <section class="panel">
   <div class="phead2">
@@ -158,6 +176,34 @@ document.getElementById('repo-btn').addEventListener('click', async () => {
     headers:{'Content-Type':'application/json'}, body: JSON.stringify({repo}) });
   location.reload();
 });
+const homerForm = document.getElementById('homer-form');
+if (homerForm) {
+  const homer = async (method, body) => {
+    const r = await fetch(`/api/homer/${encodeURIComponent(P)}`, { method,
+      headers: {'Content-Type': 'application/json'}, body: body && JSON.stringify(body) });
+    const j = await r.json();
+    if (j.status !== 'ok') throw new Error(j.reason || 'Homer is not connected');
+    return j;
+  };
+  const attempt = async (fn) => { try { await fn(); } catch (e) { alert(e.message); } };
+  document.getElementById('homer-btn').addEventListener('click', () => attempt(async () => {
+    if (!homerForm.hidden) { homerForm.hidden = true; return; }
+    const j = await homer('GET');
+    const f = homerForm.elements;
+    f.homer_group.replaceChildren(new Option('choose…', ''), ...j.groups.map(g => new Option(g, g)));
+    for (const [k, v] of Object.entries(j.values)) f[k].value = v;
+    document.getElementById('homer-remove').hidden = !j.listed;
+    homerForm.hidden = false;
+  }));
+  homerForm.addEventListener('submit', (e) => { e.preventDefault(); attempt(async () => {
+    await homer('POST', Object.fromEntries(new FormData(homerForm)));
+    location.reload();
+  }); });
+  document.getElementById('homer-remove').addEventListener('click', () => attempt(async () => {
+    await homer('DELETE');
+    location.reload();
+  }));
+}
 document.getElementById('archive-btn').addEventListener('click', async (e) => {
   const was = e.target.dataset.a === '1';
   e.target.disabled = true;

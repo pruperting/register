@@ -17,6 +17,7 @@ import markdown as _markdown
 import register
 import context_compactor
 import herald_status
+import homer_sync
 import checkpoints
 import retired_knowledge
 import obsidian_tasks
@@ -239,6 +240,7 @@ def detail(name):
         return redirect(url_for("index"))
     p = {**p, "checkpoint_result": result, **register.context_info(name)}
     return render_template("detail.html", p=p, statuses=register.STATUSES,
+                           homer_enabled=homer_sync.enabled(),
                            checkpoint_max=checkpoints.HARD_MAX_TOKENS,
                            checkpoint_warning=checkpoints.WARNING_TOKENS,
                            checkpoint_target=min(13000, checkpoints.HARD_MAX_TOKENS - 2000))
@@ -356,6 +358,27 @@ def api_favourite(name):
     r = register.set_favourite(name, value)
     code = 200 if r["status"] == "ok" else (404 if r.get("reason") == "project not found" else 400)
     return jsonify(r), code
+
+
+@app.route("/api/homer/<name>", methods=["GET", "POST", "DELETE"])
+def api_homer(name):
+    p = register.project(name)
+    if not p:
+        return jsonify({"status": "error", "reason": "project not found"}), 404
+    try:
+        if request.method == "GET":
+            return jsonify(homer_sync.form(name))
+        if request.method == "DELETE":
+            return jsonify(homer_sync.remove(name))
+        if p["archived"]:
+            raise homer_sync.HomerError("unarchive the project first")
+        data = request.get_json(silent=True)
+        return jsonify(homer_sync.save(name, data if isinstance(data, dict) else {}))
+    except homer_sync.HomerError as e:
+        return jsonify({"status": "error", "reason": str(e)}), 400
+    except OSError as e:
+        logger.exception("Homer update failed")
+        return jsonify({"status": "error", "reason": f"cannot update Homer: {e.strerror}"}), 500
 
 
 @app.route("/api/archive/<name>", methods=["POST"])
@@ -588,6 +611,14 @@ def scheduled_project_index():
         logger.exception("Obsidian project index sync failed")
 
 
+def scheduled_homer_sync():
+    """Pick up archives, renames and edits made directly in Obsidian."""
+    try:
+        homer_sync.sync()
+    except (homer_sync.HomerError, OSError) as e:
+        logger.error("Homer sync failed: %s", e)
+
+
 def scheduled_herald_export():
     """Publish the once-daily Register delta after refresh/synthesis jobs."""
     try:
@@ -631,6 +662,11 @@ if _enabled("HERALD_STATUS_EXPORT", "true"):
 _sched.add_job(scheduled_project_index, "cron", hour="6,18", minute=0,
                id="obsidian_index", coalesce=True, max_instances=1)
 _sched_jobs += 1
+if homer_sync.enabled():
+    _sched.add_job(scheduled_homer_sync, "interval", minutes=5,
+                   next_run_time=datetime.now(timezone.utc),
+                   id="homer_sync", coalesce=True, max_instances=1)
+    _sched_jobs += 1
 if vault_index.enabled():
     _sched.add_job(scheduled_vault_index, "interval", seconds=30,
                    next_run_time=datetime.now(timezone.utc),
