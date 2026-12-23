@@ -1,7 +1,52 @@
 {% extends "base.html" %}
 {% block title %}weekly review · project register{% endblock %}
 {% block content %}
-<h1>weekly Gemini review</h1>
+<style>
+.review {overflow-wrap:anywhere}
+.review .panel {margin-bottom:1rem}
+.review .panel h2 {color:var(--accent);margin-bottom:.55rem}
+.review .point {padding-left:1.2rem;text-indent:-1rem}
+.review p {margin:.45rem 0}
+.review summary {cursor:pointer}
+.review .failed {color:var(--warn)}
+.review select {max-width:100%}
+</style>
+<div class="review">
+<div class="bar">
+<h1>weekly Gemini review</h1><span class="spacer"></span>
+{% if status[0]=='running' %}
+<span class="dim">Working…</span>
+<script>setTimeout(() => location.reload(), 5000)</script>
+{% elif latest and latest.stem[7:]==today %}
+<span class="dim">Saved today</span>
+{% else %}
+<form method="post" action="{{ url_for('run_review') }}">
+<input type="hidden" name="token" value="{{ token }}">
+<button class="primary">{{ 'Retry review' if status[0]=='failed' else 'Run review now' }}</button>
+</form>
+{% endif %}
+</div>
+{% if status[1] %}<p role="status" class="{{ status[0] }}">{{ status[1] }}</p>{% endif %}
+<p class="hint">Latest report · {{ latest.stem[7:] if latest else 'None yet' }}. A manual run compares changes since the last report and may use Gemini and update Rupert.md.</p>
+{% if selected %}
+<div class="bar">
+<form method="get">
+<select name="file" aria-label="Review date" onchange="this.form.submit()">
+{% for file in reviews %}<option value="{{ file.name }}" {% if file==selected %}selected{% endif %}>{{ file.stem[7:] }}{{ ' · latest' if file==latest else '' }}</option>{% endfor %}
+</select>
+</form>
+<span class="dim">{{ meta.get('generated_by','') }}{% if meta.projects_reviewed %} · {{ meta.projects_reviewed }} projects{% endif %}</span>
+</div>
+{% for heading, lines in sections %}
+<section class="panel"><h2>{{ heading }}</h2>
+{% for line in lines %}
+{% if line[:2] in ['- ','* ','+ '] %}<p class="point">• &nbsp;{{ line[2:]|review_inline }}</p>
+{% else %}<p>{{ line|review_inline }}</p>{% endif %}
+{% endfor %}</section>
+{% endfor %}
+{% if inventory %}<details class="panel"><summary>Review inventory</summary>
+{% for line in inventory %}<p>{{ line }}</p>{% endfor %}</details>{% endif %}
+{% endif %}
 <section class="panel">
   <h2>About Rupert</h2>
   <p class="hint">Portable personal AI context, maintained alongside weekly reviews.</p>
@@ -12,16 +57,5 @@
     <p class="dim">Profile not bootstrapped yet. See docs/OWNER-PROFILE.md for the one-off archive import command.</p>
   {% endif %}
 </section>
-<p class="hint">Reviews are created each Sunday at 04:00 and saved in <code>projects/_estate/review-YYYY-MM-DD.md</code>.</p>
-{% if latest %}
-  <p class="dim">Latest: {{ latest.name }}</p>
-  <section class="panel"><pre class="context-pre">{{ review_text }}</pre></section>
-  {% if review_files|length > 1 %}
-    <details><summary>Previous reviews</summary><ul>
-    {% for filename in review_files[1:] %}<li>{{ filename }}</li>{% endfor %}
-    </ul></details>
-  {% endif %}
-{% else %}
-  <section class="panel"><p>No dated Gemini review has been saved yet.</p></section>
-{% endif %}
+</div>
 {% endblock %}

@@ -1,5 +1,8 @@
 """Project register — Flask app."""
 import logging
+import re
+import secrets
+from markupsafe import Markup, escape
 import json
 import os
 import subprocess
@@ -190,20 +193,79 @@ def api_search():
     return jsonify({"query": query, "results": project_search.search(query, **filters)})
 
 
+_review_token = secrets.token_hex(24)
+_review_lock = threading.Lock()
+_review_status = ("idle", "")
+
+
+def _review_parts(raw):
+    meta, inventory, sections = {}, [], []
+    if raw.startswith("---\n"):
+        header, sep, raw = raw[4:].partition("\n---\n")
+        if not sep:
+            return {}, [], [("Report", ["Could not parse report metadata."])]
+        for line in header.splitlines():
+            key, _, value = line.partition(":")
+            if key in ("generated_by", "projects_reviewed"):
+                meta[key] = value.strip()
+    in_inventory = False
+    for line in raw.strip().splitlines():
+        line = line.strip()
+        if not line:
+            in_inventory = False
+        elif line == "## Review inventory":
+            in_inventory = True
+        elif line.startswith(("# ", "## ", "### ")):
+            in_inventory = False
+            sections.append((line.lstrip("# "), []))
+        elif in_inventory:
+            inventory.append(line)
+        else:
+            if not sections:
+                sections.append(("Overview", []))
+            sections[-1][1].append(line)
+    return meta, inventory, sections
+
+
+@app.template_filter("review_inline")
+def review_inline(line):
+    # Only allow fixed formatting tags. Report content is untrusted.
+    safe = str(escape(line))
+    safe = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", safe)
+    return Markup(re.sub(r"`([^`]+)`", r"<code>\1</code>", safe))
+
+
 @app.route("/review")
 def review_page():
     root = register.VAULT_PATH / "projects" / "_estate"
-    reviews = sorted(root.glob("review-????-??-??.md"), reverse=True) if root.is_dir() else []
+    reviews = sorted((p for p in root.glob("review-????-??-??.md")
+                      if re.fullmatch(r"review-\d{4}-\d{2}-\d{2}\.md", p.name)
+                      and not p.is_symlink() and p.is_file()), reverse=True)
     latest = reviews[0] if reviews else None
-    text = ""
-    if latest:
+    selected = next((p for p in reviews if p.name == request.args.get("file")), latest)
+    try:
+        raw = selected.read_text(encoding="utf-8") if selected else ""
+    except (OSError, UnicodeError):
+        raw = "Could not read this review."
+    meta, inventory, sections = _review_parts(raw)
+    return Response(render_template("review.html", latest=latest, selected=selected,
+        meta=meta, inventory=inventory, sections=sections, reviews=reviews,
+        today=datetime.now().date().isoformat(), status=_review_status,
+        token=_review_token, profile_exists=(root / "Rupert.md").is_file()),
+        headers={"Cache-Control": "no-store"})
+
+
+@app.post("/review/run")
+def run_review():
+    if not secrets.compare_digest(request.form.get("token", "").encode(), _review_token.encode()):
+        return "Reload the review page and try again.", 403
+    if _reserve_review():
         try:
-            text = latest.read_text(encoding="utf-8")
-        except (OSError, UnicodeError):
-            text = "(Could not read latest review)"
-    return render_template("review.html", latest=latest, review_text=text,
-                           review_files=[p.name for p in reviews[:30]],
-                           profile_exists=(root / "Rupert.md").is_file())
+            threading.Thread(target=_perform_review, daemon=True).start()
+        except Exception:
+            _review_lock.release()
+            raise
+    return redirect(url_for("review_page"), code=303)
 
 
 @app.route("/api/profile")
@@ -585,23 +647,58 @@ def scheduled_refresh():
     logger.info("nightly checkpoint scan complete: %s", json.dumps(result))
 
 
+def _reserve_review():
+    global _review_status
+    if not _review_lock.acquire(blocking=False):
+        return False
+    _review_status = ("running", datetime.now().strftime("Started %d %b at %H:%M"))
+    return True
+
+
 def scheduled_synthesis():
-    """Run the weekly whole-estate Gemini review in a child process."""
-    script = Path(__file__).with_name("synthesise.py")
-    cmd = [sys.executable, str(script), "--vault", str(register.VAULT_PATH)]
+    if _reserve_review():
+        _perform_review(scheduled=True)
+
+
+def _perform_review(scheduled=False):
+    global _review_status
     try:
+        stamp = datetime.now().strftime("%Y-%m-%d")
+        target = register.VAULT_PATH / "projects" / "_estate" / f"review-{stamp}.md"
+        if target.exists() and not scheduled:
+            _review_status = ("saved", f"{stamp} · Already saved. No duplicate call.")
+            return
+        script = Path(__file__).with_name("synthesise.py")
+        cmd = [sys.executable, str(script), "--vault", str(register.VAULT_PATH)]
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=3600)
+        for line in proc.stderr.splitlines():
+            if line.startswith(("Owner profile:", "Owner profile update failed")):
+                logger.info("%s", line)
+        if proc.returncode:
+            hints = [("GEMINI_API_KEY not set", "Missing Gemini API key"),
+                     ("429", "Gemini quota or rate limit"),
+                     ("403", "Access denied"), ("404", "Check the configured model"),
+                     ("Invalid weekly review sections", "Unexpected review headings or empty sections"),
+                     ("did not finish normally", "Incomplete Gemini response"),
+                     ("no accepted checkpoints", "No accepted checkpoints"),
+                     ("PermissionError", "Check vault permissions")]
+            reason = next((msg for marker, msg in hints if marker in proc.stderr),
+                          f"Exit code {proc.returncode}")
+            logger.error("weekly synthesis exited %d: %s", proc.returncode, reason)
+            _review_status = ("failed", f"{stamp} · {reason}")
+        elif target.is_file():
+            logger.info("weekly synthesis complete")
+            _review_status = ("saved", f"{stamp} · Review saved")
+        else:
+            _review_status = ("failed", f"{stamp} · No report found after run")
+    except subprocess.TimeoutExpired:
+        _review_status = ("failed", "Timed out after one hour")
+        logger.error("weekly synthesis timed out")
     except Exception:
         logger.exception("weekly synthesis failed to start")
-        return
-    if proc.stdout.strip():
-        logger.info("weekly synthesis stdout: %s", proc.stdout.strip())
-    if proc.stderr.strip():
-        logger.info("weekly synthesis stderr: %s", proc.stderr.strip())
-    if proc.returncode:
-        logger.error("weekly synthesis exited %d", proc.returncode)
-    else:
-        logger.info("weekly synthesis complete")
+        _review_status = ("failed", "Check Register logs for details")
+    finally:
+        _review_lock.release()
 
 
 def scheduled_project_index():
@@ -633,6 +730,9 @@ def _enabled(name: str, default: str = "true") -> bool:
 
 _sched = BackgroundScheduler(timezone=os.environ.get("TZ", "Europe/London"))
 _sched_jobs = 0
+import estate_inventory
+estate_inventory.install(app)
+estate_inventory.start_watcher()
 
 if _enabled("AUTO_SUMMARY", os.environ.get("WEEKLY_REFRESH", "true")):
     _hour = int(os.environ.get("AUTO_SUMMARY_HOUR", "3"))

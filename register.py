@@ -212,7 +212,7 @@ def _read_view(path):
 def _is_generated_or_junk(filename: str) -> bool:
     """Files the register writes itself, plus vault detritus that should
     never be treated as project material."""
-    if filename in ("_project.md", "_summary.md", "RUNBOOK.md"):
+    if filename in ("_project.md", "_summary.md", "RUNBOOK.md", "Register Estate Inventory.md"):
         return True
     if filename.endswith(("_summary.md", "_RUNBOOK.md", "_CONTEXT.md", "_RETIRED.md")):
         return True

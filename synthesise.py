@@ -593,6 +593,8 @@ def main():
     model = 'deterministic'
     if blocks:
         material = inventory + '\nPREVIOUS REVIEW (continuity only):\n' + prior_review[:12000] + '\n' + ''.join(blocks)
+        from estate_inventory import weekly_flags
+        material += weekly_flags(vault, changed)
         material, _ = _redact_for_external_ai(material)
         key = os.environ.get('GEMINI_API_KEY', '')
         if not key:

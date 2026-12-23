@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% block title %}estate · project register{% endblock %}
+{% macro fields(action) %}
+<input type="hidden" name="token" value="{{ token }}">
+<input type="hidden" name="rev" value="{{ rev }}">
+<input type="hidden" name="action" value="{{ action }}">
+{% endmacro %}
+{% macro device(key='', h=none) %}
+<form method="post" class="homer-form" action="{{url_for('estate_page')}}">
+{{ fields('hardware') }}
+<input type="hidden" name="original" value="{{ key if h else '' }}">
+<label>Address<input name="address" required value="{{key}}" placeholder="Hostname or IPv4" {% if h %}readonly{% endif %}></label>
+<label>Name<input name="label" required maxlength="180" value="{{h.label if h else ''}}" placeholder="OptiFlex"></label>
+<label>OS<input name="os" maxlength="180" value="{{h.os if h else ''}}"></label>
+<label>Specs<input name="spec" maxlength="180" value="{{h.spec if h else ''}}" placeholder="CPU, RAM, storage or role"></label>
+<label>Retired<input type="checkbox" name="retired" {% if h and h.retired %}checked{% endif %}></label>
+<div><button class="primary">Save hardware</button></div>
+</form>
+{% endmacro %}
+{% block content %}
+<style>
+.top{flex-wrap:wrap}.estate{overflow-wrap:anywhere}.estate .panel{margin-bottom:1rem}
+.estate summary{cursor:pointer}.estate details[open]>summary{margin-bottom:.65rem}
+.estate .record{padding:.7rem 0;border-top:1px solid var(--border)}
+.estate .record:first-child{border:0}.estate .warn{color:var(--warn)}
+.estate .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:.6rem}
+.estate .stats strong{display:block;font-size:1.4rem;color:var(--accent)}
+.estate input[type=search]{padding:.45rem;background:var(--bg);border:1px solid var(--border);color:var(--text);max-width:100%}
+.estate .homer-form{margin:.7rem 0;max-width:38rem}.estate .homer-form input[type=checkbox]{width:auto;justify-self:start}
+.estate .choices{max-height:11rem;overflow:auto;padding:.4rem;background:var(--bg)}
+.estate .choices label{display:inline-flex;align-items:center;gap:.25rem;padding:.25rem .55rem}
+.estate .choices input{width:auto}
+</style>
+<div class="estate">
+<div class="bar"><h1>estate inventory</h1><span class="spacer"></span>
+<a class="ghost sm" href="#hardware">hardware</a><a class="ghost sm" href="#projects">projects</a>
+<a class="ghost sm" href="#changes">changes</a><form method="post" action="{{url_for('estate_page')}}">{{ fields('refresh') }}<button class="ghost sm">refresh</button></form></div>
+{% if warning %}<p class="warn">{{warning}}</p>{% endif %}
+{% if saved %}<p role="status">Inventory saved.</p>{% endif %}
+<div class="panel stats">
+<div><strong>{{active|length}}</strong>active projects</div>
+<div><strong>{{active.values()|selectattr('url')|list|length}}</strong>web services</div>
+<div><strong>{{hosts.values()|rejectattr('retired')|list|length}}</strong>listed devices</div>
+<div><strong>{{active.values()|selectattr('flags')|list|length}}</strong>projects to check</div>
+</div>
+<p class="hint">Updates automatically when project folders, metadata, summaries or contexts change. Obsidian copy in projects/_estate/Register Estate Inventory.md. Edit URLs in Register’s Homer settings. Only the scheme, host and port appear here.</p>
+{% if endpoints %}
+<details class="panel" open><summary>Web services by URL host</summary>
+<p class="hint">A proxy can serve several machines. These groups follow saved URLs and leave hardware assignments unchanged.</p>
+{% for host,names in endpoints|dictsort %}
+<div class="record"><strong>{{hosts[host].label if host in hosts else host}}</strong>
+{% if host in hosts %}<code>{{host}}</code>{% endif %}
+{% for name in names %} · <a href="{{url_for('detail',name=name)}}">{{name}}</a> <span class="dim">{{active[name].url}}</span>{% endfor %}</div>
+{% endfor %}</details>
+{% endif %}
+<section class="panel" id="hardware"><div class="bar"><h2>hardware</h2></div>
+{% for key,h in hosts|dictsort %}
+<div class="record"><strong>{{h.label}}</strong> · <code>{{key}}</code> {% if h.retired %}<span class="warn">retired</span>{% endif %}
+<div class="dim">{{[h.os,h.spec]|select|join(' · ')}}</div>
+<div>Runs {% for n,r in active.items() if key in r.machines %}<a href="{{url_for('detail',name=n)}}">{{n}}</a> {% else %}<span class="dim">no assigned projects</span>{% endfor %}</div>
+<details><summary class="dim">Edit hardware</summary>{{device(key,h)}}</details></div>
+{% endfor %}
+<details class="record"><summary>+ Add hardware</summary>{{device()}}</details>
+<details class="record"><summary>Suggested addresses ({{candidates|length}})</summary>
+<p class="hint">Found in saved URLs, project summaries or STACK sections. An address may be a gateway, client or old reference. Check it before adding a device.</p>
+{% for key,names in candidates|dictsort %}<details class="record"><summary><code>{{key}}</code> · {{names|join(', ')}}</summary>{{device(key)}}</details>{% endfor %}
+</details></section>
+<section class="panel" id="projects"><div class="bar"><h2>projects and services</h2><span class="spacer"></span>
+<input type="search" id="filter" placeholder="Find project, host or group" aria-label="Search inventory">
+<select id="scope" aria-label="Filter projects"><option value="">All active</option><option value="check">Needs checking</option><option value="free">No assigned hardware</option><option value="web">Web services</option></select></div>
+{% for n,r in active.items() %}
+<div class="record project" data-tags="{{'check' if r.flags}} {{'free' if not r.machines}} {{'web' if r.url}}" data-search="{{[n,r.title,r.url,r.group,r.machines|join(' '),r.deps|join(' ')]|join(' ')}} {% for k in r.machines if k in hosts %}{{hosts[k].label}} {% endfor %}">
+<strong><a href="{{url_for('detail',name=n)}}">{{n}}</a></strong>
+{% if r.title!=n %} · {{r.title}}{% endif %}{% if r.group %} · {{r.group}}{% endif %}
+{% if r.url %}<code>{{r.url}}</code>{% endif %}
+<div class="dim">Runs on {% for k in r.machines %}{{hosts[k].label if k in hosts else k}}{{', ' if not loop.last}}{% else %}unassigned{% endfor %}
+{% if r.deps %} · Depends on {{r.deps|join(', ')}}{% endif %}</div>
+{% if r.flags %}<div class="warn">{{r.flags|join(' · ')}}</div>{% endif %}
+<details><summary class="dim">Assign hardware and dependencies</summary>
+<form action="{{url_for('estate_page')}}" method="post" class="homer-form">
+{{fields('links')}}<input type="hidden" name="project" value="{{n}}">
+<strong>Hardware</strong><div class="choices">
+{% for k,h in hosts|dictsort %}<label><input type="checkbox" name="machines" value="{{k}}" {% if k in r.machines %}checked{% endif %}>{{h.label}} ({{k}}){{' · URL match' if k==r.host}}{{' · retired' if h.retired}}</label>{% else %}Add hardware above first.{% endfor %}</div>
+<strong>Depends on</strong><div class="choices">
+{% for d in rows if d!=n and (d in active or d in r.deps) %}<label><input type="checkbox" name="deps" value="{{d}}" {% if d in r.deps %}checked{% endif %}>{{d}}{{' · archived' if d not in active}}</label>{% endfor %}
+{% for d in r.deps if d not in rows %}<div class="warn">{{d}} is missing. Saving removes this link.</div>{% endfor %}</div>
+<div><button class="primary">Save assignments</button></div></form></details>
+</div>
+{% else %}No active projects found.{% endfor %}
+<p id="empty" hidden>No matching projects.</p></section>
+<details class="panel"><summary>Archived projects ({{rows|length-active|length}})</summary>
+{% for n,r in rows.items() if r.archived %}<p><a href="{{url_for('detail',name=n)}}">{{n}}</a> {{r.url}}</p>{% endfor %}</details>
+<section id="changes" class="panel"><h2>recent changes</h2>
+{% for item in history[:10] %}<div class="record">{{item}}</div>{% endfor %}
+{% if history|length>10 %}<details><summary>Older changes</summary>{% for item in history[10:] %}<p>{{item}}</p>{% endfor %}</details>{% endif %}</section>
+</div>
+<script>
+(() => {
+ const query=document.querySelector('#filter'), scope=document.querySelector('#scope');
+ function filterRows(){
+  let count=0;
+  document.querySelectorAll('.estate .project').forEach(row=>{
+   row.hidden=!row.dataset.search.toLowerCase().includes(query.value.trim().toLowerCase()) || !row.dataset.tags.includes(scope.value);
+   if(!row.hidden) count++;
+  });
+  document.querySelector('#empty').hidden=count>0;
+ }
+ query.oninput=scope.onchange=filterRows;
+})();
+</script>
+{% endblock %}
